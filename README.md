@@ -14,10 +14,9 @@ mcp-guard is a stdio MCP server your client connects to. It connects to **one** 
 ## Install / run
 
 ```bash
-npx -y mcp-guard --help
+npx -y github:xenonisawesome/mcp-guard --help
 ```
 
-(Until it is published to npm, use `npx -y github:xenonisawesome/mcp-guard` or clone and `npm install && npm run build`.)
 
 ```bash
 mcp-guard --name foo --offline-message "Foo app is closed" -- npx some-mcp --flag   # stdio
@@ -60,15 +59,15 @@ or `"url": "http://localhost:8123/mcp"` / `"sse": "..."` with optional `"headers
   "mcpServers": {
     "foo": {
       "command": "npx",
-      "args": ["-y", "mcp-guard", "--name", "foo", "--offline-message", "Foo app is closed", "--", "npx", "some-mcp", "--flag"]
+      "args": ["-y", "github:xenonisawesome/mcp-guard", "--name", "foo", "--offline-message", "Foo app is closed", "--", "npx", "some-mcp", "--flag"]
     },
     "bar": {
       "command": "npx",
-      "args": ["-y", "mcp-guard", "--name", "bar", "--url", "http://localhost:8123/mcp"]
+      "args": ["-y", "github:xenonisawesome/mcp-guard", "--name", "bar", "--url", "http://localhost:8123/mcp"]
     },
     "baz": {
       "command": "npx",
-      "args": ["-y", "mcp-guard", "--config", "/path/to/baz.json"]
+      "args": ["-y", "github:xenonisawesome/mcp-guard", "--config", "/path/to/baz.json"]
     }
   }
 }

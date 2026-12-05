@@ -25,15 +25,15 @@ Environment variables set on the mcp-guard process are inherited by a stdio upst
 4. Rewrite the entry:
 
    stdio (\`{"command":"X","args":[...],"env":{...}}\`) becomes
-   \`{"command":"npx","args":["-y","mcp-guard","--name","NAME","--offline-message","MSG","--","X",...original args],"env":{...unchanged}}\`
+   \`{"command":"npx","args":["-y","github:xenonisawesome/mcp-guard","--name","NAME","--offline-message","MSG","--","X",...original args],"env":{...unchanged}}\`
 
    streamable HTTP (\`{"type":"http","url":"U","headers":{"K":"V"}}\`) becomes
-   \`{"command":"npx","args":["-y","mcp-guard","--name","NAME","--offline-message","MSG","--url","U","--header","K: V"]}\`
+   \`{"command":"npx","args":["-y","github:xenonisawesome/mcp-guard","--name","NAME","--offline-message","MSG","--url","U","--header","K: V"]}\`
 
    SSE (\`{"type":"sse","url":"U"}\`) becomes the same with \`--sse U\`.
 
-   opencode uses a different shape: local servers are \`{"type":"local","command":["X",...args],"environment":{...}}\` and remote ones are \`{"type":"remote","url":"U","headers":{...}}\`. Convert to \`{"type":"local","command":["npx","-y","mcp-guard","--name","NAME","--offline-message","MSG","--","X",...args],"environment":{...}}\` (or \`--url U\` / \`--sse U\` instead of \`-- X ...\`).
+   opencode uses a different shape: local servers are \`{"type":"local","command":["X",...args],"environment":{...}}\` and remote ones are \`{"type":"remote","url":"U","headers":{...}}\`. Convert to \`{"type":"local","command":["npx","-y","github:xenonisawesome/mcp-guard","--name","NAME","--offline-message","MSG","--","X",...args],"environment":{...}}\` (or \`--url U\` / \`--sse U\` instead of \`-- X ...\`).
 5. Do not put secrets into args; leave tokens in env/headers where they were (prefer env vars over \`--header\` values if the client supports them, or use \`--config\`).
-6. Sanity check: run \`npx -y mcp-guard --help\` to confirm it is available, and check the edited file is still valid JSON. Optionally run the new command by hand for a few seconds: it must start and stay up (stdout is the MCP channel, logs go to stderr) even if the app is closed.
+6. Sanity check: run \`npx -y github:xenonisawesome/mcp-guard --help\` to confirm it is available, and check the edited file is still valid JSON. Optionally run the new command by hand for a few seconds: it must start and stay up (stdout is the MCP channel, logs go to stderr) even if the app is closed.
 7. Tell the user which servers you wrapped, and that the client must be restarted/reloaded to pick up the change.
 `;

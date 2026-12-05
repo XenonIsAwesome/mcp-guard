@@ -1,0 +1,23 @@
+{
+  "name": "mcp-guard",
+  "version": "0.1.0",
+  "description": "Wrap any MCP server so an offline upstream shows up as a clear status message instead of an error.",
+  "type": "module",
+  "bin": { "mcp-guard": "dist/src/cli.js" },
+  "files": ["dist/src", "README.md"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc",
+    "test": "tsc && node --test dist/test/guard.test.js"
+  },
+  "keywords": ["mcp", "proxy", "model-context-protocol"],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

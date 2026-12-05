@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Guard } from "../src/guard.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -40,7 +42,7 @@ async function connectGuard(args: string[], env: Record<string, string> = {}) {
   return { client, toolNames, waitForTools, changes: () => changes };
 }
 
-const UP = ["die", "echo", "foo_status"];
+const UP = ["bad", "die", "echo", "foo_status", "slow"];
 const DOWN = ["foo_status"];
 
 test("stdio upstream: down at launch, comes up, dies mid-session, comes back", async () => {
@@ -123,7 +125,7 @@ test("streamable HTTP upstream with prefix goes up and down", async () => {
     assert.deepEqual(await g.toolNames(), DOWN);
 
     await startUpstream();
-    await g.waitForTools(["foo_status", "p_die", "p_echo"]);
+    await g.waitForTools(["foo_status", "p_bad", "p_die", "p_echo", "p_slow"]);
     assert.equal(text(await g.client.callTool({ name: "p_echo", arguments: { text: "x" } })), "echo: x");
 
     await stopUpstream();
@@ -131,7 +133,7 @@ test("streamable HTTP upstream with prefix goes up and down", async () => {
     assert.match(text(await g.client.callTool({ name: "foo_status", arguments: {} })), /OFFLINE/);
 
     await startUpstream();
-    await g.waitForTools(["foo_status", "p_die", "p_echo"]);
+    await g.waitForTools(["foo_status", "p_bad", "p_die", "p_echo", "p_slow"]);
   } finally {
     await g.client.close();
     if (srv?.listening) await stopUpstream();
@@ -143,4 +145,73 @@ test("`mcp-guard prompt` prints the conversion prompt", async () => {
   const out = execFileSync(process.execPath, [CLI, "prompt"], { encoding: "utf8" });
   assert.match(out, /mcp-guard/);
   assert.match(out, /--offline-message/);
+});
+
+test("cancelled calls and malformed upstream results do not take a healthy upstream offline", async () => {
+  const g = await connectGuard(["--name", "foo", "--interval", "1", "--", process.execPath, FAKE_STDIO]);
+  try {
+    await g.waitForTools(UP);
+    const before = g.changes();
+
+    const ac = new AbortController();
+    const call = g.client.callTool({ name: "slow", arguments: {} }, undefined, { signal: ac.signal });
+    await sleep(300);
+    ac.abort();
+    await assert.rejects(call);
+
+    // The upstream answers, but with a result that fails schema parsing: an error for the caller, not "offline".
+    await assert.rejects(g.client.callTool({ name: "bad", arguments: {} }));
+
+    await sleep(1500); // longer than one probe interval
+    assert.match(text(await g.client.callTool({ name: "foo_status", arguments: {} })), /foo: ONLINE/);
+    assert.equal(text(await g.client.callTool({ name: "echo", arguments: { text: "still" } })), "echo: still");
+    assert.equal(g.changes(), before, "no list_changed was sent");
+  } finally {
+    await g.client.close();
+  }
+});
+
+// Instructions are set through a private SDK field; this fails loudly if an SDK upgrade breaks that.
+test("initialize instructions follow the upstream state", async () => {
+  const flag = join(tmp, "down-instructions");
+  process.env.FAKE_DOWN_FILE = flag;
+  const guard = new Guard({
+    name: "foo",
+    interval: 1,
+    upstream: { type: "stdio", command: process.execPath, args: [FAKE_STDIO] },
+  });
+  const instructionsNow = async () => {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    await Promise.all([guard.server.connect(b), client.connect(a)]);
+    const out = { instructions: client.getInstructions(), status: text(await client.callTool({ name: "foo_status", arguments: {} })) };
+    await client.close();
+    return out;
+  };
+  const until = async (want: RegExp) => {
+    for (let i = 0; i < 200; i++) {
+      const r = await instructionsNow();
+      if (want.test(r.status)) return r;
+      await sleep(100);
+    }
+    assert.fail(`status never matched ${want}`);
+  };
+  try {
+    await guard.start();
+    assert.equal((await until(/ONLINE/)).instructions, "fake upstream"); // upstream's own instructions pass through
+
+    writeFileSync(flag, "");
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const c = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    await Promise.all([guard.server.connect(b), c.connect(a)]);
+    await c.callTool({ name: "die", arguments: {} });
+    await c.close();
+    assert.match((await until(/OFFLINE/)).instructions ?? "", /foo is currently offline \(its app is probably closed\)\. This is expected, NOT an error/);
+
+    rmSync(flag);
+    assert.equal((await until(/ONLINE/)).instructions, "fake upstream");
+  } finally {
+    delete process.env.FAKE_DOWN_FILE;
+    await guard.stop();
+  }
 });

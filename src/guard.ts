@@ -170,6 +170,7 @@ export class Guard {
     try {
       await client.connect(this.makeTransport(), { timeout: CONNECT_TIMEOUT_MS });
       const tools = await this.fetchTools(client);
+      if (this.stopped) throw new Error("mcp-guard is shutting down"); // stop() ran while we were connecting
       this.client = client;
       this.tools = tools;
     } catch (e) {
@@ -238,9 +239,16 @@ export class Guard {
     return n.startsWith(p) ? n.slice(p.length) : undefined;
   }
 
-  /** Errors that mean "the upstream is gone" rather than "the upstream answered with an error". */
-  private isGone(client: Client, e: unknown) {
-    return this.client !== client || !(e instanceof McpError) || e.code === ErrorCode.ConnectionClosed;
+  /**
+   * True only for real transport failures ("the upstream is gone"). An upstream error response, a client-side
+   * cancellation, or a result that fails schema parsing leaves a healthy connection alone.
+   */
+  private isGone(client: Client, e: unknown, signal?: AbortSignal) {
+    if (this.client !== client) return true; // already marked down (e.g. onclose fired mid-call)
+    if (signal?.aborted) return false;
+    if (e instanceof McpError) return e.code === ErrorCode.ConnectionClosed;
+    if (e instanceof Error && e.name === "ZodError") return false;
+    return true; // fetch failed, SSE/HTTP transport errors, ...
   }
 
   private registerHandlers() {
@@ -274,7 +282,7 @@ export class Guard {
         this.lastSeen = new Date();
         return r;
       } catch (e) {
-        if (!this.isGone(client, e)) throw e;
+        if (!this.isGone(client, e, extra.signal)) throw e;
         this.markDown(client, `call failed: ${errText(e)}`);
         return this.textResult(this.offlineText());
       }
@@ -287,14 +295,15 @@ export class Guard {
       params: Record<string, unknown> | undefined,
       schema: Parameters<Client["request"]>[1],
       whenDown: T,
+      signal?: AbortSignal,
     ): Promise<T> => {
       const client = this.client;
       if (!client) return whenDown;
       if (!client.getServerCapabilities()?.[cap]) return whenDown;
       try {
-        return (await client.request({ method, params } as never, schema)) as T;
+        return (await client.request({ method, params } as never, schema, { signal })) as T;
       } catch (e) {
-        if (!this.isGone(client, e)) throw e;
+        if (!this.isGone(client, e, signal)) throw e;
         this.markDown(client, `request failed: ${errText(e)}`);
         return whenDown;
       }
@@ -303,22 +312,22 @@ export class Guard {
       throw new McpError(ErrorCode.InvalidRequest, this.offlineText());
     };
 
-    s.setRequestHandler(ListPromptsRequestSchema, async (req) => {
-      const r: any = await passthrough("prompts", "prompts/list", req.params, ListPromptsResultSchema, { prompts: [] });
+    s.setRequestHandler(ListPromptsRequestSchema, async (req, extra) => {
+      const r: any = await passthrough("prompts", "prompts/list", req.params, ListPromptsResultSchema, { prompts: [] }, extra.signal);
       return { ...r, prompts: r.prompts.map((p: any) => ({ ...p, name: this.addPrefix(p.name) })) };
     });
-    s.setRequestHandler(GetPromptRequestSchema, async (req) => {
+    s.setRequestHandler(GetPromptRequestSchema, async (req, extra) => {
       const name = this.stripPrefix(req.params.name);
       if (name === undefined) throw new McpError(ErrorCode.InvalidParams, `Unknown prompt: ${req.params.name}`);
-      const r = await passthrough<any>("prompts", "prompts/get", { ...req.params, name }, GetPromptResultSchema, undefined);
+      const r = await passthrough<any>("prompts", "prompts/get", { ...req.params, name }, GetPromptResultSchema, undefined, extra.signal);
       return r ?? needUp();
     });
-    s.setRequestHandler(ListResourcesRequestSchema, (req) =>
-      passthrough<any>("resources", "resources/list", req.params, ListResourcesResultSchema, { resources: [] }));
-    s.setRequestHandler(ListResourceTemplatesRequestSchema, (req) =>
-      passthrough<any>("resources", "resources/templates/list", req.params, ListResourceTemplatesResultSchema, { resourceTemplates: [] }));
-    s.setRequestHandler(ReadResourceRequestSchema, async (req) => {
-      const r = await passthrough<any>("resources", "resources/read", req.params, ReadResourceResultSchema, undefined);
+    s.setRequestHandler(ListResourcesRequestSchema, (req, extra) =>
+      passthrough<any>("resources", "resources/list", req.params, ListResourcesResultSchema, { resources: [] }, extra.signal));
+    s.setRequestHandler(ListResourceTemplatesRequestSchema, (req, extra) =>
+      passthrough<any>("resources", "resources/templates/list", req.params, ListResourceTemplatesResultSchema, { resourceTemplates: [] }, extra.signal));
+    s.setRequestHandler(ReadResourceRequestSchema, async (req, extra) => {
+      const r = await passthrough<any>("resources", "resources/read", req.params, ReadResourceResultSchema, undefined, extra.signal);
       return r ?? needUp();
     });
   }

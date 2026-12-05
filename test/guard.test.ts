@@ -42,7 +42,7 @@ async function connectGuard(args: string[], env: Record<string, string> = {}) {
   return { client, toolNames, waitForTools, changes: () => changes };
 }
 
-const UP = ["bad", "die", "echo", "foo_status", "slow"];
+const UP = ["bad", "die", "echo", "foo_status", "progress", "slow"];
 const DOWN = ["foo_status"];
 
 test("stdio upstream: down at launch, comes up, dies mid-session, comes back", async () => {
@@ -125,7 +125,7 @@ test("streamable HTTP upstream with prefix goes up and down", async () => {
     assert.deepEqual(await g.toolNames(), DOWN);
 
     await startUpstream();
-    await g.waitForTools(["foo_status", "p_bad", "p_die", "p_echo", "p_slow"]);
+    await g.waitForTools(["foo_status", "p_bad", "p_die", "p_echo", "p_progress", "p_slow"]);
     assert.equal(text(await g.client.callTool({ name: "p_echo", arguments: { text: "x" } })), "echo: x");
 
     await stopUpstream();
@@ -133,7 +133,7 @@ test("streamable HTTP upstream with prefix goes up and down", async () => {
     assert.match(text(await g.client.callTool({ name: "foo_status", arguments: {} })), /OFFLINE/);
 
     await startUpstream();
-    await g.waitForTools(["foo_status", "p_bad", "p_die", "p_echo", "p_slow"]);
+    await g.waitForTools(["foo_status", "p_bad", "p_die", "p_echo", "p_progress", "p_slow"]);
   } finally {
     await g.client.close();
     if (srv?.listening) await stopUpstream();
@@ -213,5 +213,22 @@ test("initialize instructions follow the upstream state", async () => {
   } finally {
     delete process.env.FAKE_DOWN_FILE;
     await guard.stop();
+  }
+});
+
+test("upstream progress is relayed, and unsupported capabilities are not reported as offline", async () => {
+  const g = await connectGuard(["--name", "foo", "--interval", "1", "--", process.execPath, FAKE_STDIO]);
+  try {
+    await g.waitForTools(UP);
+    const seen: number[] = [];
+    const r: any = await g.client.callTool({ name: "progress", arguments: {} }, undefined, { onprogress: (p) => void seen.push(p.progress) });
+    assert.equal(text(r), "progress done");
+    assert.deepEqual(seen, [1, 2, 3]);
+
+    // The fake has no resources/prompts capability: a clear "not supported", not the offline message.
+    await assert.rejects(g.client.readResource({ uri: "file:///x" }), (e: Error) => /does not support resources/.test(e.message) && !/offline/.test(e.message));
+    await assert.rejects(g.client.getPrompt({ name: "x" }), (e: Error) => /does not support prompts/.test(e.message));
+  } finally {
+    await g.client.close();
   }
 });

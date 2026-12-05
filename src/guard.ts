@@ -282,11 +282,21 @@ export class Guard {
       if (!client) return this.textResult(this.offlineText());
       const upstreamName = this.stripPrefix(name);
       if (upstreamName === undefined) throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
+      const progressToken = req.params._meta?.progressToken;
       try {
         const r = await client.request(
           { method: "tools/call", params: { ...req.params, name: upstreamName } },
           CallToolResultSchema,
-          { timeout: CALL_TIMEOUT_MS, signal: extra.signal },
+          {
+            timeout: CALL_TIMEOUT_MS,
+            signal: extra.signal,
+            // Upstream progress counts as activity, and is relayed under the downstream caller's own token.
+            resetTimeoutOnProgress: true,
+            ...(progressToken !== undefined && {
+              onprogress: (p) =>
+                void extra.sendNotification({ method: "notifications/progress", params: { ...p, progressToken } }).catch(() => {}),
+            }),
+          },
         );
         this.lastSeen = new Date();
         return r;
@@ -320,6 +330,13 @@ export class Guard {
     const needUp = () => {
       throw new McpError(ErrorCode.InvalidRequest, this.offlineText());
     };
+    /** get/read need a live upstream that supports the capability; say which one is missing. */
+    const requireCap = (cap: "prompts" | "resources") => {
+      if (!this.client) needUp();
+      if (!this.client!.getServerCapabilities()?.[cap]) {
+        throw new McpError(ErrorCode.MethodNotFound, `${this.cfg.name} does not support ${cap}`);
+      }
+    };
 
     s.setRequestHandler(ListPromptsRequestSchema, async (req, extra) => {
       const r: any = await passthrough("prompts", "prompts/list", req.params, ListPromptsResultSchema, { prompts: [] }, extra.signal);
@@ -328,6 +345,7 @@ export class Guard {
     s.setRequestHandler(GetPromptRequestSchema, async (req, extra) => {
       const name = this.stripPrefix(req.params.name);
       if (name === undefined) throw new McpError(ErrorCode.InvalidParams, `Unknown prompt: ${req.params.name}`);
+      requireCap("prompts");
       const r = await passthrough<any>("prompts", "prompts/get", { ...req.params, name }, GetPromptResultSchema, undefined, extra.signal);
       return r ?? needUp();
     });
@@ -336,6 +354,7 @@ export class Guard {
     s.setRequestHandler(ListResourceTemplatesRequestSchema, (req, extra) =>
       passthrough<any>("resources", "resources/templates/list", req.params, ListResourceTemplatesResultSchema, { resourceTemplates: [] }, extra.signal));
     s.setRequestHandler(ReadResourceRequestSchema, async (req, extra) => {
+      requireCap("resources");
       const r = await passthrough<any>("resources", "resources/read", req.params, ReadResourceResultSchema, undefined, extra.signal);
       return r ?? needUp();
     });

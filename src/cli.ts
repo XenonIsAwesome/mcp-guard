@@ -31,8 +31,20 @@ async function main() {
   }
 
   // The upstream must never be able to take the guard down.
-  process.on("uncaughtException", (e) => log(`uncaught exception: ${e.stack ?? e}`));
-  process.on("unhandledRejection", (e) => log(`unhandled rejection: ${e}`));
+  // Log and carry on, but if it keeps happening the guard itself is broken: exit rather than limp along.
+  const failures: number[] = [];
+  const onFatal = (kind: string) => (e: unknown) => {
+    log(`${kind}: ${(e as Error)?.stack ?? e}`);
+    const now = Date.now();
+    failures.push(now);
+    while (failures.length && now - failures[0] > 60_000) failures.shift();
+    if (failures.length >= 5) {
+      log("too many unexpected errors in the last minute, exiting");
+      process.exit(1);
+    }
+  };
+  process.on("uncaughtException", onFatal("uncaught exception"));
+  process.on("unhandledRejection", onFatal("unhandled rejection"));
 
   const guard = new Guard(cfg, version);
   let exiting = false;

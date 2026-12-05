@@ -170,7 +170,11 @@ export class Guard {
     try {
       await client.connect(this.makeTransport(), { timeout: CONNECT_TIMEOUT_MS });
       const tools = await this.fetchTools(client);
-      if (this.stopped) throw new Error("mcp-guard is shutting down"); // stop() ran while we were connecting
+      if (this.stopped) {
+        // stop() ran while we were connecting: not an upstream failure, just don't keep the new client.
+        await client.close().catch(() => {});
+        return;
+      }
       this.client = client;
       this.tools = tools;
     } catch (e) {
@@ -225,7 +229,12 @@ export class Guard {
       out.push(...r.tools);
       cursor = r.nextCursor;
     } while (cursor);
-    return out;
+    // The status tool name is reserved: an upstream tool with the same (prefixed) name would be unreachable.
+    return out.filter((t) => {
+      const clash = this.addPrefix(t.name) === this.statusTool;
+      if (clash) log(`ignoring upstream tool "${t.name}": the name is reserved for the status tool (use --prefix)`);
+      return !clash;
+    });
   }
 
   // ---- request handling --------------------------------------------------

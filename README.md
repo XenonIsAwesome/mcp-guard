@@ -35,6 +35,8 @@ mcp-guard --config foo.json
 | `--cwd` | Working directory for a stdio upstream |
 | `--config` | JSON file; flags override it |
 
+`<name>_status` is a reserved tool name: an upstream tool with exactly that name is ignored (with a warning on stderr); use `--prefix` to avoid it.
+
 The stdio upstream inherits mcp-guard's environment, so `env` set for mcp-guard in your client config reaches it.
 
 Config file (same keys as the flags, in camelCase):
